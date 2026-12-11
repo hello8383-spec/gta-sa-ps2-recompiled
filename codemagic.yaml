@@ -5,7 +5,7 @@ workflows:
 
     inputs:
       SA_ISO_URL:
-        description: "Paste your direct MediaFire download URL"
+        description: "Direct download URL for your own PS2 disc image"
         type: string
         default: ""
 
@@ -13,6 +13,15 @@ workflows:
       xcode: latest
 
     scripts:
+      - name: Check ISO URL
+        script: |
+          set -e
+
+          if [ -z "${SA_ISO_URL:-}" ]; then
+            echo "Error: No ISO URL was provided."
+            exit 1
+          fi
+
       - name: Initialize submodules
         script: |
           set -e
@@ -21,20 +30,18 @@ workflows:
       - name: Set up Python 3.12
         script: |
           set -e
+
           if ! command -v python3.12 >/dev/null 2>&1; then
             brew install python@3.12
           fi
+
           python3.12 --version
 
       - name: Download disc image
         script: |
           set -e
 
-          mkdir -p "$CM_BUILD_DIR"
-
-          curl \
-            --fail \
-            --location \
+          curl --fail --location \
             --retry 3 \
             --retry-all-errors \
             --connect-timeout 30 \
@@ -43,9 +50,12 @@ workflows:
             "$SA_ISO_URL" \
             --output "$CM_BUILD_DIR/sa.iso"
 
-          test -s "$CM_BUILD_DIR/sa.iso"
+          if [ ! -s "$CM_BUILD_DIR/sa.iso" ]; then
+            echo "Error: Download failed or file is empty."
+            exit 1
+          fi
 
-      - name: Generate game code from disc image
+      - name: Generate game code
         script: |
           set -e
 
@@ -55,7 +65,7 @@ workflows:
 
           rm -f "$CM_BUILD_DIR/sa.iso"
 
-      - name: Build unsigned iOS app
+      - name: Build iOS app
         script: |
           set -e
           python3.12 tools/ios.py build --no-sign
@@ -65,6 +75,17 @@ workflows:
           set -e
 
           APP_PATH="build/ios/out/GTASARecompiled.app"
+
+          if [ ! -d "$APP_PATH" ]; then
+            echo "Error: App bundle not found."
+            exit 1
+          fi
+
+          if [ -e "$APP_PATH/embedded.mobileprovision" ] || \
+             [ -d "$APP_PATH/_CodeSignature" ]; then
+            echo "Error: Unexpected signing material."
+            exit 1
+          fi
 
           mkdir -p "$CM_BUILD_DIR/ipa/Payload"
 
@@ -80,7 +101,7 @@ workflows:
 
           test -s "$CM_BUILD_DIR/GTASARecompiled-unsigned.ipa"
 
-          echo "IPA created successfully."
+          echo "IPA packaging completed."
 
     artifacts:
       - $CM_BUILD_DIR/GTASARecompiled-unsigned.ipa
