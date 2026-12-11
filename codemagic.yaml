@@ -9,9 +9,6 @@ workflows:
       groups:
         - gta_build_secrets
 
-    triggering:
-      events: []
-
     scripts:
       - name: Check required private disc URL
         script: |
