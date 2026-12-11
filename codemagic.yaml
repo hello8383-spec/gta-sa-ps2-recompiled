@@ -5,9 +5,8 @@ workflows:
 
     inputs:
       SA_ISO_URL:
-        description: "Direct download URL for your own PS2 disc image"
+        description: "Paste the direct download URL for your own PS2 disc image"
         type: string
-        default: ""
 
     environment:
       xcode: latest
@@ -17,7 +16,7 @@ workflows:
         script: |
           set -e
 
-          if [ -z "${SA_ISO_URL:-}" ]; then
+          if [ -z "${{ inputs.SA_ISO_URL }}" ]; then
             echo "Error: No ISO URL was provided."
             exit 1
           fi
@@ -47,13 +46,15 @@ workflows:
             --connect-timeout 30 \
             --max-time 7200 \
             --user-agent "Mozilla/5.0" \
-            "$SA_ISO_URL" \
+            "${{ inputs.SA_ISO_URL }}" \
             --output "$CM_BUILD_DIR/sa.iso"
 
           if [ ! -s "$CM_BUILD_DIR/sa.iso" ]; then
             echo "Error: Download failed or file is empty."
             exit 1
           fi
+
+          echo "Disc image downloaded."
 
       - name: Generate game code
         script: |
@@ -65,9 +66,10 @@ workflows:
 
           rm -f "$CM_BUILD_DIR/sa.iso"
 
-      - name: Build iOS app
+      - name: Build unsigned iOS app
         script: |
           set -e
+
           python3.12 tools/ios.py build --no-sign
 
       - name: Package unsigned IPA
