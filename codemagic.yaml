@@ -2,19 +2,22 @@ workflows:
   ios-unsigned-ipa:
     name: GTA SA Recompiled iOS (unsigned IPA)
     instance_type: mac_mini_m2
-    max_build_duration: 120
 
     environment:
       xcode: latest
-      groups:
-        - gta_build_secrets
+
+    inputs:
+      SA_ISO_URL:
+        description: "Enter your direct ISO download URL"
+        type: string
+        default: ""
 
     scripts:
-      - name: Check required private disc URL
+      - name: Check ISO URL
         script: |
           set -e
           if [ -z "${SA_ISO_URL:-}" ]; then
-            echo "SA_ISO_URL is missing. Add it as a secret in the gta_build_secrets environment group."
+            echo "Error: You must enter an ISO download URL."
             exit 1
           fi
 
@@ -34,11 +37,14 @@ workflows:
       - name: Download personal USA v1.03 disc image
         script: |
           set -e
-          curl --fail --location --retry 3 --connect-timeout 30 --max-time 3600 \
-            "$SA_ISO_URL" --output "$CM_BUILD_DIR/sa.iso"
+          curl --fail --location --retry 3 \
+            --connect-timeout 30 \
+            --max-time 3600 \
+            "$SA_ISO_URL" \
+            --output "$CM_BUILD_DIR/sa.iso"
           test -s "$CM_BUILD_DIR/sa.iso"
 
-      - name: Generate game code from the disc image
+      - name: Generate game code from disc image
         script: |
           set -e
           trap 'rm -f "$CM_BUILD_DIR/sa.iso"' EXIT
@@ -53,6 +59,7 @@ workflows:
         script: |
           set -e
           APP_PATH="build/ios/out/GTASARecompiled.app"
+
           if [ ! -d "$APP_PATH" ]; then
             echo "Expected app bundle was not created at $APP_PATH"
             exit 1
@@ -65,8 +72,11 @@ workflows:
 
           mkdir -p "$CM_BUILD_DIR/ipa/Payload"
           ditto "$APP_PATH" "$CM_BUILD_DIR/ipa/Payload/GTASARecompiled.app"
-          (cd "$CM_BUILD_DIR/ipa" && /usr/bin/zip -qry "$CM_BUILD_DIR/GTASARecompiled-unsigned.ipa" Payload)
+
+          (cd "$CM_BUILD_DIR/ipa" && \
+            /usr/bin/zip -qry "$CM_BUILD_DIR/GTASARecompiled-unsigned.ipa" Payload)
+
           test -s "$CM_BUILD_DIR/GTASARecompiled-unsigned.ipa"
 
     artifacts:
-      - GTASARecompiled-unsigned.ipa
+      - $CM_BUILD_DIR/GTASARecompiled-unsigned.ipa
