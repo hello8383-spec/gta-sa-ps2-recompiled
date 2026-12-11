@@ -6,31 +6,15 @@ workflows:
     environment:
       xcode: latest
 
-    inputs:
-      SA_ISO_URL:
-        description: "Enter your direct ISO download URL"
-        type: string
-        default: ""
-
     scripts:
-      - name: Validate download URL
+      - name: Check ISO URL
         script: |
           set -e
 
           if [ -z "${SA_ISO_URL:-}" ]; then
-            echo "Error: Please enter a download URL."
+            echo "Error: Please provide an authorized ISO download URL."
             exit 1
           fi
-
-          case "$SA_ISO_URL" in
-            http://*|https://*)
-              echo "Download URL accepted."
-              ;;
-            *)
-              echo "Error: URL must start with http:// or https://"
-              exit 1
-              ;;
-          esac
 
       - name: Initialize submodules
         script: |
@@ -47,42 +31,7 @@ workflows:
 
           python3.12 --version
 
-      - name: Download ISO from URL
-        script: |
-          set -e
-
-          mkdir -p "$CM_BUILD_DIR"
-
-          curl \
-            --fail \
-            --location \
-            --retry 5 \
-            --retry-all-errors \
-            --connect-timeout 60 \
-            --max-time 7200 \
-            --user-agent "Mozilla/5.0" \
-            "$SA_ISO_URL" \
-            --output "$CM_BUILD_DIR/sa.iso"
-
-          if [ ! -s "$CM_BUILD_DIR/sa.iso" ]; then
-            echo "Error: Downloaded file is empty."
-            exit 1
-          fi
-
-          echo "Download completed successfully."
-          ls -lh "$CM_BUILD_DIR/sa.iso"
-
-      - name: Generate game code from disc image
-        script: |
-          set -e
-
-          trap 'rm -f "$CM_BUILD_DIR/sa.iso"' EXIT
-
-          python3.12 tools/build.py \
-            --game sa \
-            --recompile "$CM_BUILD_DIR/sa.iso"
-
-      - name: Build unsigned iOS app
+      - name: Build iOS app
         script: |
           set -e
 
@@ -95,21 +44,19 @@ workflows:
           APP_PATH="build/ios/out/GTASARecompiled.app"
 
           if [ ! -d "$APP_PATH" ]; then
-            echo "Error: Expected app bundle was not created at $APP_PATH"
+            echo "Error: App bundle not found."
             exit 1
           fi
 
-          # Verify that the app contains no signing material.
           if [ -e "$APP_PATH/embedded.mobileprovision" ] || \
              [ -d "$APP_PATH/_CodeSignature" ]; then
-            echo "Error: The app unexpectedly contains signing material."
+            echo "Error: Unexpected signing material."
             exit 1
           fi
 
           mkdir -p "$CM_BUILD_DIR/ipa/Payload"
 
-          ditto \
-            "$APP_PATH" \
+          ditto "$APP_PATH" \
             "$CM_BUILD_DIR/ipa/Payload/GTASARecompiled.app"
 
           (
@@ -121,7 +68,7 @@ workflows:
 
           test -s "$CM_BUILD_DIR/GTASARecompiled-unsigned.ipa"
 
-          echo "Unsigned IPA packaged successfully."
+          echo "IPA packaging completed."
 
     artifacts:
       - $CM_BUILD_DIR/GTASARecompiled-unsigned.ipa
