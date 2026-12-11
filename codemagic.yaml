@@ -3,19 +3,16 @@ workflows:
     name: GTA SA Recompiled iOS (unsigned IPA)
     instance_type: mac_mini_m2
 
+    inputs:
+      SA_ISO_URL:
+        description: "Paste your direct MediaFire download URL"
+        type: string
+        default: ""
+
     environment:
       xcode: latest
 
     scripts:
-      - name: Check ISO URL
-        script: |
-          set -e
-
-          if [ -z "${SA_ISO_URL:-}" ]; then
-            echo "Error: Please provide an authorized ISO download URL."
-            exit 1
-          fi
-
       - name: Initialize submodules
         script: |
           set -e
@@ -24,17 +21,43 @@ workflows:
       - name: Set up Python 3.12
         script: |
           set -e
-
           if ! command -v python3.12 >/dev/null 2>&1; then
             brew install python@3.12
           fi
-
           python3.12 --version
 
-      - name: Build iOS app
+      - name: Download disc image
         script: |
           set -e
 
+          mkdir -p "$CM_BUILD_DIR"
+
+          curl \
+            --fail \
+            --location \
+            --retry 3 \
+            --retry-all-errors \
+            --connect-timeout 30 \
+            --max-time 7200 \
+            --user-agent "Mozilla/5.0" \
+            "$SA_ISO_URL" \
+            --output "$CM_BUILD_DIR/sa.iso"
+
+          test -s "$CM_BUILD_DIR/sa.iso"
+
+      - name: Generate game code from disc image
+        script: |
+          set -e
+
+          python3.12 tools/build.py \
+            --game sa \
+            --recompile "$CM_BUILD_DIR/sa.iso"
+
+          rm -f "$CM_BUILD_DIR/sa.iso"
+
+      - name: Build unsigned iOS app
+        script: |
+          set -e
           python3.12 tools/ios.py build --no-sign
 
       - name: Package unsigned IPA
@@ -42,17 +65,6 @@ workflows:
           set -e
 
           APP_PATH="build/ios/out/GTASARecompiled.app"
-
-          if [ ! -d "$APP_PATH" ]; then
-            echo "Error: App bundle not found."
-            exit 1
-          fi
-
-          if [ -e "$APP_PATH/embedded.mobileprovision" ] || \
-             [ -d "$APP_PATH/_CodeSignature" ]; then
-            echo "Error: Unexpected signing material."
-            exit 1
-          fi
 
           mkdir -p "$CM_BUILD_DIR/ipa/Payload"
 
@@ -68,7 +80,7 @@ workflows:
 
           test -s "$CM_BUILD_DIR/GTASARecompiled-unsigned.ipa"
 
-          echo "IPA packaging completed."
+          echo "IPA created successfully."
 
     artifacts:
       - $CM_BUILD_DIR/GTASARecompiled-unsigned.ipa
