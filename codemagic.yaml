@@ -13,13 +13,24 @@ workflows:
         default: ""
 
     scripts:
-      - name: Check ISO URL
+      - name: Validate download URL
         script: |
           set -e
+
           if [ -z "${SA_ISO_URL:-}" ]; then
-            echo "Error: You must enter an ISO download URL."
+            echo "Error: Please enter a download URL."
             exit 1
           fi
+
+          case "$SA_ISO_URL" in
+            http://*|https://*)
+              echo "Download URL accepted."
+              ;;
+            *)
+              echo "Error: URL must start with http:// or https://"
+              exit 1
+              ;;
+          esac
 
       - name: Initialize submodules
         script: |
@@ -29,54 +40,88 @@ workflows:
       - name: Set up Python 3.12
         script: |
           set -e
+
           if ! command -v python3.12 >/dev/null 2>&1; then
             brew install python@3.12
           fi
+
           python3.12 --version
 
-      - name: Download personal USA v1.03 disc image
+      - name: Download ISO from URL
         script: |
           set -e
-          curl --fail --location --retry 3 \
-            --connect-timeout 30 \
-            --max-time 3600 \
+
+          mkdir -p "$CM_BUILD_DIR"
+
+          curl \
+            --fail \
+            --location \
+            --retry 5 \
+            --retry-all-errors \
+            --connect-timeout 60 \
+            --max-time 7200 \
+            --user-agent "Mozilla/5.0" \
             "$SA_ISO_URL" \
             --output "$CM_BUILD_DIR/sa.iso"
-          test -s "$CM_BUILD_DIR/sa.iso"
+
+          if [ ! -s "$CM_BUILD_DIR/sa.iso" ]; then
+            echo "Error: Downloaded file is empty."
+            exit 1
+          fi
+
+          echo "Download completed successfully."
+          ls -lh "$CM_BUILD_DIR/sa.iso"
 
       - name: Generate game code from disc image
         script: |
           set -e
+
           trap 'rm -f "$CM_BUILD_DIR/sa.iso"' EXIT
-          python3.12 tools/build.py --game sa --recompile "$CM_BUILD_DIR/sa.iso"
+
+          python3.12 tools/build.py \
+            --game sa \
+            --recompile "$CM_BUILD_DIR/sa.iso"
 
       - name: Build unsigned iOS app
         script: |
           set -e
+
           python3.12 tools/ios.py build --no-sign
 
       - name: Package unsigned IPA
         script: |
           set -e
+
           APP_PATH="build/ios/out/GTASARecompiled.app"
 
           if [ ! -d "$APP_PATH" ]; then
-            echo "Expected app bundle was not created at $APP_PATH"
+            echo "Error: Expected app bundle was not created at $APP_PATH"
             exit 1
           fi
 
-          if [ -e "$APP_PATH/embedded.mobileprovision" ] || [ -d "$APP_PATH/_CodeSignature" ]; then
-            echo "The app unexpectedly contains signing material."
+          # Verify that the app contains no signing material.
+          if [ -e "$APP_PATH/embedded.mobileprovision" ] || \
+             [ -d "$APP_PATH/_CodeSignature" ]; then
+            echo "Error: The app unexpectedly contains signing material."
             exit 1
           fi
 
           mkdir -p "$CM_BUILD_DIR/ipa/Payload"
-          ditto "$APP_PATH" "$CM_BUILD_DIR/ipa/Payload/GTASARecompiled.app"
 
-          (cd "$CM_BUILD_DIR/ipa" && \
-            /usr/bin/zip -qry "$CM_BUILD_DIR/GTASARecompiled-unsigned.ipa" Payload)
+          ditto \
+            "$APP_PATH" \
+            "$CM_BUILD_DIR/ipa/Payload/GTASARecompiled.app"
+
+          (
+            cd "$CM_BUILD_DIR/ipa"
+            /usr/bin/zip -qry \
+              "$CM_BUILD_DIR/GTASARecompiled-unsigned.ipa" \
+              Payload
+          )
 
           test -s "$CM_BUILD_DIR/GTASARecompiled-unsigned.ipa"
+
+          echo "Unsigned IPA packaged successfully."
 
     artifacts:
       - $CM_BUILD_DIR/GTASARecompiled-unsigned.ipa
