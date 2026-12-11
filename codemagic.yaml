@@ -1,0 +1,75 @@
+workflows:
+  ios-unsigned-ipa:
+    name: GTA SA Recompiled iOS (unsigned IPA)
+    instance_type: mac_mini_m2
+    max_build_duration: 120
+
+    environment:
+      xcode: latest
+      groups:
+        - gta_build_secrets
+
+    triggering:
+      events: []
+
+    scripts:
+      - name: Check required private disc URL
+        script: |
+          set -e
+          if [ -z "${SA_ISO_URL:-}" ]; then
+            echo "SA_ISO_URL is missing. Add it as a secret in the gta_build_secrets environment group."
+            exit 1
+          fi
+
+      - name: Initialize submodules
+        script: |
+          set -e
+          git submodule update --init --recursive
+
+      - name: Set up Python 3.12
+        script: |
+          set -e
+          if ! command -v python3.12 >/dev/null 2>&1; then
+            brew install python@3.12
+          fi
+          python3.12 --version
+
+      - name: Download personal USA v1.03 disc image
+        script: |
+          set -e
+          curl --fail --location --retry 3 --connect-timeout 30 --max-time 3600 \
+            "$SA_ISO_URL" --output "$CM_BUILD_DIR/sa.iso"
+          test -s "$CM_BUILD_DIR/sa.iso"
+
+      - name: Generate game code from the disc image
+        script: |
+          set -e
+          trap 'rm -f "$CM_BUILD_DIR/sa.iso"' EXIT
+          python3.12 tools/build.py --game sa --recompile "$CM_BUILD_DIR/sa.iso"
+
+      - name: Build unsigned iOS app
+        script: |
+          set -e
+          python3.12 tools/ios.py build --no-sign
+
+      - name: Package unsigned IPA
+        script: |
+          set -e
+          APP_PATH="build/ios/out/GTASARecompiled.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "Expected app bundle was not created at $APP_PATH"
+            exit 1
+          fi
+
+          if [ -e "$APP_PATH/embedded.mobileprovision" ] || [ -d "$APP_PATH/_CodeSignature" ]; then
+            echo "The app unexpectedly contains signing material."
+            exit 1
+          fi
+
+          mkdir -p "$CM_BUILD_DIR/ipa/Payload"
+          ditto "$APP_PATH" "$CM_BUILD_DIR/ipa/Payload/GTASARecompiled.app"
+          (cd "$CM_BUILD_DIR/ipa" && /usr/bin/zip -qry "$CM_BUILD_DIR/GTASARecompiled-unsigned.ipa" Payload)
+          test -s "$CM_BUILD_DIR/GTASARecompiled-unsigned.ipa"
+
+    artifacts:
+      - GTASARecompiled-unsigned.ipa
