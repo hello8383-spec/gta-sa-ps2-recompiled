@@ -10,6 +10,7 @@ jobs:
   build-ios:
     # A hosted Mac runs Xcode; no Mac is needed locally.
     runs-on: macos-latest
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -49,12 +50,13 @@ jobs:
       - name: Package unsigned IPA
         run: |
           APP_PATH="build/ios/out/GTASARecompiled.app"
+
           if [ ! -d "$APP_PATH" ]; then
             echo "::error::Expected app bundle was not created at $APP_PATH"
             exit 1
           fi
 
-          # --no-sign must leave the device app without a provisioning profile or code signature.
+          # Verify that the app has no signing material.
           if [ -e "$APP_PATH/embedded.mobileprovision" ] || [ -d "$APP_PATH/_CodeSignature" ]; then
             echo "::error::The app unexpectedly contains signing material."
             exit 1
@@ -62,19 +64,16 @@ jobs:
 
           mkdir -p "$RUNNER_TEMP/ipa/Payload"
           ditto "$APP_PATH" "$RUNNER_TEMP/ipa/Payload/GTASARecompiled.app"
+
           (cd "$RUNNER_TEMP/ipa" && /usr/bin/zip -qry "$GITHUB_WORKSPACE/GTASARecompiled-unsigned.ipa" Payload)
+
           test -s "$GITHUB_WORKSPACE/GTASARecompiled-unsigned.ipa"
 
-      - name: Upload IPA artifact (private repositories only)
-        if: ${{ github.event.repository.private }}
+      - name: Upload unsigned IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: GTASARecompiled-unsigned-IPA
+          name: Build-Unsigned-iOS-IPA
           path: GTASARecompiled-unsigned.ipa
           if-no-files-found: error
-          retention-days: 3
-
-      - name: Explain why artifact upload was skipped
-        if: ${{ !github.event.repository.private }}
-        run: |
-          echo "::warning::The IPA was built but not uploaded because this repository is public. Make the repository private before publishing a build artifact containing code generated from your personal disc."
+          compression-level: 0
+          retention-days: 14
