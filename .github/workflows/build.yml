@@ -3,8 +3,12 @@ name: Build Unsigned iOS IPA
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build-ios:
+    # A hosted Mac runs Xcode; no Mac is needed locally.
     runs-on: macos-latest
     steps:
       - name: Checkout repository
@@ -12,29 +16,65 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Configure CMake for iOS
-        run: |
-          cmake -B build-ios -G Xcode \
-            -DCMAKE_SYSTEM_NAME=iOS \
-            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
-            -DCMAKE_OSX_ARCHITECTURES=arm64
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
 
-      - name: Build Unsigned App Bundle
+      - name: Check for the private disc-image URL
+        env:
+          SA_ISO_URL: ${{ secrets.SA_ISO_URL }}
         run: |
-          cmake --build build-ios --config Release -- \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY=""
+          if [ -z "$SA_ISO_URL" ]; then
+            echo "::error title=Missing SA_ISO_URL::Add a repository Actions secret named SA_ISO_URL containing a private download URL for your own USA v1.03 disc image."
+            exit 1
+          fi
 
-      - name: Package into IPA
+      - name: Download own disc image
+        env:
+          SA_ISO_URL: ${{ secrets.SA_ISO_URL }}
         run: |
-          mkdir -p Payload
-          APP_PATH=$(find build-ios -name "*.app" -path "*/Release-iphoneos/*" | head -n 1)
-          cp -r "$APP_PATH" Payload/
-          zip -r GTASARecompiled-unsigned.ipa Payload
+          curl --fail --location --retry 3 --connect-timeout 30 --max-time 3600 \
+            "$SA_ISO_URL" --output "$RUNNER_TEMP/sa.iso"
+          test -s "$RUNNER_TEMP/sa.iso"
 
-      - name: Upload Unsigned IPA
+      - name: Generate game code from the disc
+        run: |
+          python3 tools/build.py --game sa --recompile "$RUNNER_TEMP/sa.iso"
+          rm -f "$RUNNER_TEMP/sa.iso"
+
+      - name: Build unsigned iOS app
+        run: python3 tools/ios.py build --no-sign
+
+      - name: Package unsigned IPA
+        run: |
+          APP_PATH="build/ios/out/GTASARecompiled.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "::error::Expected app bundle was not created at $APP_PATH"
+            exit 1
+          fi
+
+          # --no-sign must leave the device app without a provisioning profile or code signature.
+          if [ -e "$APP_PATH/embedded.mobileprovision" ] || [ -d "$APP_PATH/_CodeSignature" ]; then
+            echo "::error::The app unexpectedly contains signing material."
+            exit 1
+          fi
+
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          ditto "$APP_PATH" "$RUNNER_TEMP/ipa/Payload/GTASARecompiled.app"
+          (cd "$RUNNER_TEMP/ipa" && /usr/bin/zip -qry "$GITHUB_WORKSPACE/GTASARecompiled-unsigned.ipa" Payload)
+          test -s "$GITHUB_WORKSPACE/GTASARecompiled-unsigned.ipa"
+
+      - name: Upload IPA artifact (private repositories only)
+        if: ${{ github.event.repository.private }}
         uses: actions/upload-artifact@v4
         with:
-          name: GTASARecompiled-iOS
+          name: GTASARecompiled-unsigned-IPA
           path: GTASARecompiled-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Explain why artifact upload was skipped
+        if: ${{ !github.event.repository.private }}
+        run: |
+          echo "::warning::The IPA was built but not uploaded because this repository is public. Make the repository private before publishing a build artifact containing code generated from your personal disc."
